@@ -46,7 +46,7 @@ def fetch(url, params):
 def get_movies(mood, company, rating, year, minutes):
     params = {
         "language": "ru-RU", "sort_by": "popularity.desc", "include_adult": "false",
-        "with_genres": "10751|16" if company == "С семьёй" else MOODS[mood],
+        "with_genres": "10751" if company == "С семьёй" else MOODS[mood],
         "vote_average.gte": rating, "vote_count.gte": 200,
         "primary_release_date.gte": f"{year}-01-01",
         "primary_release_date.lte": date.today().isoformat(),
@@ -58,20 +58,41 @@ def get_movies(mood, company, rating, year, minutes):
     if not isinstance(data.get("results"), list):
         raise ValueError("В ответе TMDB нет списка фильмов.")
     films = [m for m in data["results"] if isinstance(m, dict) and m.get("title")]
-    return random.sample(films, min(3, len(films))), data
+    random.shuffle(films)
+    if not minutes:
+        return films[:3], data
+    # В выдаче Discover иногда встречается другая длительность фильма.
+    selected = []
+    for film in films:
+        if not isinstance(film.get("id"), int):
+            continue
+        details = fetch(f"https://api.themoviedb.org/3/movie/{film['id']}", {"language": "ru-RU"})
+        runtime = details.get("runtime")
+        if isinstance(runtime, int) and 0 < runtime <= minutes:
+            selected.append(dict(film, runtime=runtime))
+        if len(selected) == 3:
+            break
+    return selected, data
 
 
 def card(movie):
     with st.container(border=True):
         path = movie.get("poster_path")
         if path:
-            st.image(POSTER_BASE + path, width=180)
+            st.image(POSTER_BASE + path, width=146)
         else:
             st.caption("Постер недоступен")
         st.subheader(movie["title"])
         year = (movie.get("release_date") or "—")[:4]
-        st.write(f"⭐ {movie.get('vote_average') or 0:.1f} · {year} · оценок: {movie.get('vote_count', 0)}")
-        st.write(movie.get("overview") or "Описание пока не добавили.")
+        duration = f" · {movie['runtime']} мин" if movie.get("runtime") else ""
+        st.write(f"⭐ {movie.get('vote_average') or 0:.1f} · {year}{duration} · оценок: {movie.get('vote_count', 0)}")
+        overview = movie.get("overview") or "Описание пока не добавили."
+        if len(overview) > 160:
+            st.write(overview[:160].rsplit(" ", 1)[0] + "…")
+            with st.expander("Полное описание"):
+                st.write(overview)
+        else:
+            st.write(overview)
         if isinstance(movie.get("id"), int):
             st.link_button("Открыть на TMDB ↗", f"https://www.themoviedb.org/movie/{movie['id']}")
 
@@ -91,7 +112,7 @@ def main():
         mood = a.selectbox("Настроение", list(MOODS))
         company = b.radio("С кем смотрим?", ["Один", "Вдвоём", "С друзьями", "С семьёй"], horizontal=True)
         if company == "С семьёй":
-            st.caption("Для семьи ищем семейные фильмы и мультфильмы независимо от настроения. Проверь возрастной рейтинг перед просмотром.")
+            st.caption("Для семьи ищем фильмы и мультфильмы с жанром «Семейный» независимо от настроения. Проверь возрастной рейтинг перед просмотром.")
         a, b, c = st.columns(3)
         rating = a.slider("Рейтинг от", 5.0, 9.0, 7.0, 0.1)
         year = b.number_input("Год выхода от", 1980, date.today().year, 2010)
@@ -115,7 +136,7 @@ def main():
         else:
             st.warning("Ничего не найдено. Снизь рейтинг или увеличь время просмотра.")
         with st.expander("Ответ TMDB · JSON"):
-            st.json(data, expanded=False)
+            st.json(data, expanded=1)
     st.caption("This product uses the TMDB API but is not endorsed or certified by TMDB.")
 
 
